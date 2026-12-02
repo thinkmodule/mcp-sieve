@@ -29,7 +29,7 @@ export interface DiscoveredUpstreamTool {
  * Quotes an argument for cmd.exe /c fallback on Windows when spawning .cmd shims.
  */
 function quoteWindowsArg(arg: string): string {
-  if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) {
+  if (/^[a-zA-Z0-9_./:=+@\\-]+$/.test(arg)) {
     return arg;
   }
   return `"${arg.replace(/"/g, '\\"')}"`;
@@ -56,11 +56,12 @@ function spawnViaWindowsCmd(
   cwd?: string,
 ): ChildProcessWithoutNullStreams {
   const commandLine = [command, ...args].map(quoteWindowsArg).join(" ");
-  return spawn("cmd.exe", ["/d", "/s", "/c", commandLine], {
+  return spawn("cmd.exe", ["/d", "/s", "/c", `"${commandLine}"`], {
     stdio: ["pipe", "pipe", "pipe"],
     env,
     cwd,
     windowsHide: true,
+    windowsVerbatimArguments: true,
   });
 }
 

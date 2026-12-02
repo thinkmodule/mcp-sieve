@@ -24,6 +24,7 @@
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "start": "node dist/src/index.js",
     "test": "npm run build && node --test dist/tests/*.test.js",
+    "test:e2e-real": "npm run build && node dist/tests/e2e-real.js",
     "benchmark": "npm run build && node dist/benchmarks/run.js"
   },
   "keywords": [

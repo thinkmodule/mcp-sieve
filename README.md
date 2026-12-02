@@ -1,5 +1,10 @@
 # mcp-sieve
 
+[![CI](https://github.com/thinkmodule/mcp-sieve/actions/workflows/ci.yml/badge.svg)](https://github.com/thinkmodule/mcp-sieve/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen.svg)](package.json)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](package.json)
+
 **Local STDIO MCP multiplexing proxy that cuts agent tool-schema context bloat by 94.8% via in-memory BM25 search and lazy schema loading.**
 
 Connecting 5–10 MCP servers (GitHub, PostgreSQL, Docker, Filesystem, Slack, Jira, AWS, Browser) injects 100+ full JSON schemas into every prompt, burning tens of thousands of tokens and degrading tool-selection accuracy. `mcp-sieve` sits between your AI client and upstream MCP servers, indexing all tools in memory and exposing only **3 lightweight meta-tools**.
@@ -123,10 +128,13 @@ npx mcp-sieve --benchmark
 
 ```bash
 npm install
-npm run build      # Compile TypeScript to dist/
-npm test           # Build and run node:test unit + E2E STDIO suite
-npm run benchmark  # Build and run the 120-tool BM25 benchmark
+npm run build         # Compile TypeScript to dist/
+npm test              # Build and run offline hermetic unit + STDIO tests
+npm run test:e2e-real # Run live E2E test against @modelcontextprotocol/server-filesystem
+npm run benchmark     # Build and run the 120-tool BM25 benchmark
 ```
+
+> **Real-World Verification:** `mcp-sieve` is verified end-to-end (`npm run test:e2e-real`) over STDIO against the official [`@modelcontextprotocol/server-filesystem`](https://www.npmjs.com/package/@modelcontextprotocol/server-filesystem) server (`search_tools` discovery, `get_tool_schema` lazy-loading, and live `call_tool` file reads).
 
 ---
 
