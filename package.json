@@ -1,0 +1,56 @@
+{
+  "name": "mcp-sieve",
+  "version": "0.1.0",
+  "description": "Local STDIO MCP multiplexing proxy that cuts agent context bloat by 95%+ via in-memory BM25 tool indexing and lazy schema loading.",
+  "type": "module",
+  "bin": {
+    "mcp-sieve": "./dist/src/index.js"
+  },
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "start": "node dist/src/index.js",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "benchmark": "npm run build && node dist/benchmarks/run.js"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "proxy",
+    "bm25",
+    "context-optimization",
+    "cli",
+    "ai-agents",
+    "stdio"
+  ],
+  "author": "Mehmet Ruşen Ayvaz",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thinkmodule/mcp-sieve.git"
+  },
+  "homepage": "https://github.com/thinkmodule/mcp-sieve#readme",
+  "bugs": {
+    "url": "https://github.com/thinkmodule/mcp-sieve/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
