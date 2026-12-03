@@ -5,6 +5,8 @@
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](package.json)
 
+![mcp-sieve live rug-pull protection demo](assets/demo.gif)
+
 **Local STDIO MCP multiplexing proxy that cuts agent tool-schema context bloat by 94.8% via in-memory BM25 search and lazy schema loading — with zero-dependency cryptographic lockfiles, runtime rug-pull interception, and tool-poisoning protection.**
 
 Connecting 5–10 MCP servers (GitHub, PostgreSQL, Docker, Filesystem, Slack, Jira, AWS, Browser) injects 100+ full JSON schemas into every prompt, burning tens of thousands of tokens and exposing agents to silent tool-definition mutations. `mcp-sieve` sits between your AI client and upstream MCP servers, indexing all tools in memory, exposing only **3 lightweight meta-tools**, and enforcing SHA-256 tool integrity at runtime.
