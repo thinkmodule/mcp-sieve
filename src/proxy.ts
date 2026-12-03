@@ -11,6 +11,7 @@ import {
   makeJsonRpcResult,
   writeJsonRpcMessage,
 } from "./jsonrpc.js";
+import { SecurityViolationError } from "./security/firewall.js";
 import { SessionTelemetry } from "./telemetry.js";
 import type {
   JsonRpcRequest,
@@ -18,6 +19,7 @@ import type {
   McpTool,
   McpToolCallResult,
 } from "./types.js";
+import { VERSION } from "./version.js";
 
 export const SIEVE_META_TOOLS: ReadonlyArray<McpTool> = [
   {
@@ -88,9 +90,15 @@ export interface ToolExecutor {
   callTool(toolName: string, args: Record<string, unknown>): Promise<McpToolCallResult>;
 }
 
+export interface ToolSecurityGuard {
+  verifyToolAccess(toolName: string): Promise<void>;
+  isToolBlocked?(toolName: string): { reasons: string[]; poisoningRules: string[] } | null;
+}
+
 export interface McpSieveProxyOptions {
   indexer: BM25Indexer;
   executor: ToolExecutor;
+  security?: ToolSecurityGuard;
   telemetry?: SessionTelemetry;
   input?: Readable;
   output?: Writable;
@@ -105,6 +113,7 @@ export interface McpSieveProxyOptions {
 export class McpSieveProxy {
   private readonly indexer: BM25Indexer;
   private readonly executor: ToolExecutor;
+  private readonly security?: ToolSecurityGuard;
   readonly telemetry: SessionTelemetry;
   private readonly input: Readable;
   private readonly output: Writable;
@@ -116,12 +125,13 @@ export class McpSieveProxy {
   constructor(options: McpSieveProxyOptions) {
     this.indexer = options.indexer;
     this.executor = options.executor;
+    this.security = options.security;
     this.telemetry =
       options.telemetry ??
       new SessionTelemetry(options.indexer.getAllTools(), SIEVE_META_TOOLS);
     this.input = options.input ?? process.stdin;
     this.output = options.output ?? process.stdout;
-    this.version = options.version ?? "0.1.0";
+    this.version = options.version ?? VERSION;
     this.onClose = options.onClose;
   }
 
@@ -194,7 +204,12 @@ export class McpSieveProxy {
       const result = await this.dispatchRequest(req.method, req.params ?? {});
       writeJsonRpcMessage(this.output, makeJsonRpcResult(req.id, result));
     } catch (err) {
-      if (err instanceof RpcMethodError) {
+      if (err instanceof SecurityViolationError) {
+        writeJsonRpcMessage(
+          this.output,
+          makeJsonRpcError(req.id, err.code, err.message, err.data),
+        );
+      } else if (err instanceof RpcMethodError) {
         writeJsonRpcMessage(
           this.output,
           makeJsonRpcError(req.id, err.code, err.message, err.data),
@@ -291,7 +306,20 @@ export class McpSieveProxy {
 
     const rawLimit = typeof args.limit === "number" ? Math.floor(args.limit) : 5;
     const limit = Math.max(1, Math.min(50, rawLimit));
-    const matches = this.indexer.search(query, limit);
+    const matches = this.indexer.search(query, limit).map((match) => {
+      const blocked = this.security?.isToolBlocked?.(match.name);
+      if (!blocked) {
+        return match;
+      }
+      const ruleTag =
+        blocked.poisoningRules.length > 0
+          ? ` (${blocked.poisoningRules.join(", ")})`
+          : "";
+      return {
+        ...match,
+        summary: `[BLOCKED BY SECURITY POLICY: ${blocked.reasons.join(", ")}${ruleTag}]`,
+      };
+    });
     const payload = {
       query,
       total_indexed_tools: this.indexer.size,
@@ -304,7 +332,7 @@ export class McpSieveProxy {
     };
   }
 
-  private execGetToolSchema(args: Record<string, unknown>): McpToolCallResult {
+  private async execGetToolSchema(args: Record<string, unknown>): Promise<McpToolCallResult> {
     const toolNames = args.tool_names;
     if (
       !Array.isArray(toolNames) ||
@@ -320,6 +348,12 @@ export class McpSieveProxy {
           },
         ],
       };
+    }
+
+    if (this.security) {
+      for (const requestedName of toolNames) {
+        await this.security.verifyToolAccess(requestedName);
+      }
     }
 
     const schemas: Array<{
@@ -365,6 +399,10 @@ export class McpSieveProxy {
           { type: "text", text: 'Invalid arguments: "tool_name" must be a non-empty string.' },
         ],
       };
+    }
+
+    if (this.security) {
+      await this.security.verifyToolAccess(targetName);
     }
 
     const toolArgs =

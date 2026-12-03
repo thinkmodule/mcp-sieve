@@ -6,6 +6,7 @@ export const JSON_RPC_INVALID_REQUEST = -32600;
 export const JSON_RPC_METHOD_NOT_FOUND = -32601;
 export const JSON_RPC_INVALID_PARAMS = -32602;
 export const JSON_RPC_INTERNAL_ERROR = -32603;
+export const JSON_RPC_SECURITY_ERROR = -32001;
 
 /**
  * Serializes and writes a newline-delimited JSON-RPC 2.0 message to a writable stream.

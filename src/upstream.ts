@@ -1,13 +1,20 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { McpServerEntry, McpSieveConfig } from "./config.js";
 import { attachLineReader, writeJsonRpcMessage } from "./jsonrpc.js";
+import {
+  type SecurityFirewall,
+  type ServerVerificationReport,
+  type ToolSecurityAssessment,
+} from "./security/firewall.js";
 import type {
+  JsonRpcNotification,
   JsonRpcResponse,
   McpInitializeResult,
   McpTool,
   McpToolCallResult,
   UpstreamServerStatus,
 } from "./types.js";
+import { VERSION } from "./version.js";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MCP_PROTOCOL_VERSION = "2024-11-05";
@@ -23,6 +30,12 @@ export interface DiscoveredUpstreamTool {
   exposedName: string;
   rawName: string;
   tool: McpTool;
+}
+
+export interface UpstreamManagerOptions {
+  firewall?: SecurityFirewall;
+  onToolsChanged?: (tools: DiscoveredUpstreamTool[]) => void;
+  onVerificationReport?: (report: ServerVerificationReport) => void;
 }
 
 /**
@@ -72,19 +85,27 @@ class UpstreamConnection {
   readonly name: string;
   private readonly entry: McpServerEntry;
   private readonly timeoutMs: number;
+  private readonly onToolsListChanged?: (serverName: string, tools: McpTool[]) => void;
   private child: ChildProcessWithoutNullStreams | null = null;
   private detachReader: (() => void) | null = null;
   private nextId = 1;
   private readonly pending = new Map<number, PendingRequest>();
   private closed = false;
+  private refreshInFlight: Promise<void> | null = null;
+  private refreshQueued = false;
 
   tools: McpTool[] = [];
   status: UpstreamServerStatus;
 
-  constructor(name: string, entry: McpServerEntry) {
+  constructor(
+    name: string,
+    entry: McpServerEntry,
+    onToolsListChanged?: (serverName: string, tools: McpTool[]) => void,
+  ) {
     this.name = name;
     this.entry = entry;
     this.timeoutMs = entry.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.onToolsListChanged = onToolsListChanged;
     this.status = { name, status: "stopped", toolCount: 0 };
   }
 
@@ -106,7 +127,7 @@ class UpstreamConnection {
     await this.request<McpInitializeResult>("initialize", {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: "mcp-sieve", version: "0.1.0" },
+      clientInfo: { name: "mcp-sieve", version: VERSION },
     });
 
     this.notify("notifications/initialized", {});
@@ -170,15 +191,24 @@ class UpstreamConnection {
   }
 
   private handleStdoutLine(line: string): void {
-    let parsed: JsonRpcResponse;
+    let parsed: JsonRpcResponse | JsonRpcNotification;
     try {
-      parsed = JSON.parse(line) as JsonRpcResponse;
+      parsed = JSON.parse(line) as JsonRpcResponse | JsonRpcNotification;
     } catch {
       process.stderr.write(`[mcp-sieve:${this.name}] Ignoring non-JSON stdout: ${line}\n`);
       return;
     }
 
-    if (typeof parsed.id !== "number") {
+    if (!("id" in parsed) || typeof parsed.id !== "number") {
+      const notification = parsed as Partial<JsonRpcNotification>;
+      if (notification.method === "notifications/tools/list_changed") {
+        void this.refreshTools().catch((err) => {
+          const message = err instanceof Error ? err.message : String(err);
+          process.stderr.write(
+            `[mcp-sieve:${this.name}] Failed to handle tools/list_changed: ${message}\n`,
+          );
+        });
+      }
       return;
     }
 
@@ -218,6 +248,49 @@ class UpstreamConnection {
       clearTimeout(entry.timer);
       entry.reject(new Error(`Upstream "${this.name}" disconnected: ${reason}`));
       this.pending.delete(id);
+    }
+  }
+
+  async refreshTools(): Promise<McpTool[]> {
+    if (this.closed || !this.child) {
+      return this.tools;
+    }
+
+    if (this.refreshInFlight) {
+      this.refreshQueued = true;
+      await this.refreshInFlight;
+      return this.tools;
+    }
+
+    this.refreshInFlight = (async () => {
+      do {
+        this.refreshQueued = false;
+        if (this.closed || !this.child) {
+          break;
+        }
+        const refreshed = await this.fetchAllTools();
+        this.tools = refreshed;
+        this.status = {
+          name: this.name,
+          status: "ready",
+          toolCount: refreshed.length,
+        };
+        this.onToolsListChanged?.(this.name, refreshed);
+      } while (this.refreshQueued && !this.closed);
+    })();
+
+    try {
+      await this.refreshInFlight;
+    } finally {
+      this.refreshInFlight = null;
+    }
+
+    return this.tools;
+  }
+
+  async waitForPendingRefresh(): Promise<void> {
+    while (this.refreshInFlight) {
+      await this.refreshInFlight;
     }
   }
 
@@ -364,18 +437,36 @@ class UpstreamConnection {
 
 /**
  * Coordinates all configured upstream STDIO MCP servers with error isolation,
- * collision-safe tool naming, transparent call routing, and graceful shutdown.
+ * collision-safe tool naming, transparent call routing, runtime rug-pull security
+ * verification, and graceful shutdown.
  */
 export class UpstreamManager {
   private readonly connections = new Map<string, UpstreamConnection>();
   private readonly routeTable = new Map<string, { serverName: string; rawName: string }>();
   private readonly statuses: UpstreamServerStatus[] = [];
+  private readonly serverOrder: string[] = [];
+  private readonly failedServers = new Map<string, string>();
+  private readonly firewall?: SecurityFirewall;
+  private readonly onToolsChanged?: (tools: DiscoveredUpstreamTool[]) => void;
+  private readonly onVerificationReport?: (report: ServerVerificationReport) => void;
+
+  constructor(options: UpstreamManagerOptions = {}) {
+    this.firewall = options.firewall;
+    this.onToolsChanged = options.onToolsChanged;
+    this.onVerificationReport = options.onVerificationReport;
+  }
 
   async startAll(config: McpSieveConfig): Promise<DiscoveredUpstreamTool[]> {
     const entries = Object.entries(config.mcpServers).filter(([, entry]) => entry.disabled !== true);
+    this.serverOrder.length = 0;
+    this.failedServers.clear();
+    this.connections.clear();
+
     const results = await Promise.all(
       entries.map(async ([serverName, entry]) => {
-        const conn = new UpstreamConnection(serverName, entry);
+        const conn = new UpstreamConnection(serverName, entry, (changedServer) => {
+          this.handleUpstreamToolsChanged(changedServer);
+        });
         try {
           await conn.connect();
           this.connections.set(serverName, conn);
@@ -391,12 +482,47 @@ export class UpstreamManager {
       }),
     );
 
-    const rawCounts = new Map<string, number>();
     for (const item of results) {
-      if (!item.error) {
-        for (const tool of item.conn.tools) {
-          rawCounts.set(tool.name, (rawCounts.get(tool.name) ?? 0) + 1);
-        }
+      this.serverOrder.push(item.serverName);
+      if (item.error) {
+        this.failedServers.set(item.serverName, item.error);
+      } else if (this.firewall) {
+        const report = this.firewall.verifyServerTools(
+          item.serverName,
+          item.conn.tools,
+          "initial",
+        );
+        this.onVerificationReport?.(report);
+      }
+    }
+
+    return this.rebuildRoutes();
+  }
+
+  private handleUpstreamToolsChanged(serverName: string): void {
+    const conn = this.connections.get(serverName);
+    if (!conn) {
+      return;
+    }
+
+    if (this.firewall) {
+      const report = this.firewall.verifyServerTools(serverName, conn.tools, "refresh");
+      this.onVerificationReport?.(report);
+    }
+
+    const updated = this.rebuildRoutes();
+    this.onToolsChanged?.(updated);
+  }
+
+  private rebuildRoutes(): DiscoveredUpstreamTool[] {
+    const rawCounts = new Map<string, number>();
+    for (const serverName of this.serverOrder) {
+      const conn = this.connections.get(serverName);
+      if (!conn || this.failedServers.has(serverName)) {
+        continue;
+      }
+      for (const tool of conn.tools) {
+        rawCounts.set(tool.name, (rawCounts.get(tool.name) ?? 0) + 1);
       }
     }
 
@@ -404,37 +530,43 @@ export class UpstreamManager {
     this.routeTable.clear();
     this.statuses.length = 0;
 
-    for (const item of results) {
-      if (item.error) {
+    for (const serverName of this.serverOrder) {
+      const err = this.failedServers.get(serverName);
+      if (err !== undefined) {
         this.statuses.push({
-          name: item.serverName,
+          name: serverName,
           status: "failed",
           toolCount: 0,
-          error: item.error,
+          error: err,
         });
         continue;
       }
 
-      this.statuses.push(item.conn.status);
-      for (const tool of item.conn.tools) {
+      const conn = this.connections.get(serverName);
+      if (!conn) {
+        continue;
+      }
+
+      this.statuses.push(conn.status);
+      for (const tool of conn.tools) {
         const hasCollision = (rawCounts.get(tool.name) ?? 0) > 1;
-        const exposedName = hasCollision ? `${item.serverName}__${tool.name}` : tool.name;
+        const exposedName = hasCollision ? `${serverName}__${tool.name}` : tool.name;
 
         this.routeTable.set(exposedName, {
-          serverName: item.serverName,
+          serverName,
           rawName: tool.name,
         });
 
         // Also register explicit server__tool alias when unique so callers can address either.
         if (!hasCollision) {
-          this.routeTable.set(`${item.serverName}__${tool.name}`, {
-            serverName: item.serverName,
+          this.routeTable.set(`${serverName}__${tool.name}`, {
+            serverName,
             rawName: tool.name,
           });
         }
 
         discovered.push({
-          serverName: item.serverName,
+          serverName,
           exposedName,
           rawName: tool.name,
           tool,
@@ -445,6 +577,70 @@ export class UpstreamManager {
     return discovered;
   }
 
+  /**
+   * Forces a live tools/list refresh from one or all ready upstream servers
+   * and re-runs security verification.
+   */
+  async refreshTools(serverName?: string): Promise<DiscoveredUpstreamTool[]> {
+    if (serverName) {
+      const conn = this.connections.get(serverName);
+      if (conn) {
+        await conn.refreshTools();
+      }
+    } else {
+      await Promise.all(
+        Array.from(this.connections.values()).map((conn) => conn.refreshTools()),
+      );
+    }
+    return this.rebuildRoutes();
+  }
+
+  /**
+   * Waits for any in-flight `notifications/tools/list_changed` refresh and checks
+   * the firewall verdict for `toolName`. Throws `SecurityViolationError` if blocked.
+   */
+  async verifyToolAccess(toolName: string): Promise<void> {
+    const initialRoute = this.routeTable.get(toolName);
+    if (initialRoute) {
+      const conn = this.connections.get(initialRoute.serverName);
+      if (conn) {
+        await conn.waitForPendingRefresh();
+      }
+    } else {
+      await Promise.all(
+        Array.from(this.connections.values()).map((conn) => conn.waitForPendingRefresh()),
+      );
+    }
+
+    const route = this.routeTable.get(toolName);
+    if (route && this.firewall) {
+      this.firewall.assertToolAllowed(route.serverName, route.rawName, toolName);
+    }
+  }
+
+  getToolSecurityAssessment(toolName: string): ToolSecurityAssessment | undefined {
+    const route = this.routeTable.get(toolName);
+    if (!route || !this.firewall) {
+      return undefined;
+    }
+    return this.firewall.getAssessment(route.serverName, route.rawName);
+  }
+
+  isToolBlocked(
+    toolName: string,
+  ): { reasons: string[]; poisoningRules: string[] } | null {
+    const assessment = this.getToolSecurityAssessment(toolName);
+    if (!assessment || !assessment.blocked) {
+      return null;
+    }
+    return {
+      reasons: [...assessment.reasons],
+      poisoningRules: Array.from(
+        new Set(assessment.findings.filter((f) => f.severity === "high").map((f) => f.rule)),
+      ),
+    };
+  }
+
   getStatuses(): UpstreamServerStatus[] {
     return this.statuses.map((s) => ({ ...s }));
   }
@@ -453,6 +649,8 @@ export class UpstreamManager {
     toolName: string,
     args: Record<string, unknown>,
   ): Promise<McpToolCallResult> {
+    await this.verifyToolAccess(toolName);
+
     const route = this.routeTable.get(toolName);
     if (!route) {
       return {

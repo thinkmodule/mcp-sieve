@@ -1,10 +1,10 @@
 {
   "name": "mcp-sieve",
-  "version": "0.1.0",
-  "description": "Local STDIO MCP multiplexing proxy that cuts agent context bloat by 95%+ via in-memory BM25 tool indexing and lazy schema loading.",
+  "version": "0.2.0",
+  "description": "Local STDIO MCP multiplexing proxy that cuts agent context bloat by 95%+ via BM25 indexing while enforcing cryptographic tool lockfiles, rug-pull interception, and tool-poisoning protection.",
   "type": "module",
   "bin": {
-    "mcp-sieve": "./dist/src/index.js"
+    "mcp-sieve": "./dist/cli.js"
   },
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
@@ -15,22 +15,29 @@
     }
   },
   "files": [
-    "dist",
+    "dist/cli.js",
+    "dist/src",
+    "dist/benchmarks",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => { fs.writeFileSync('dist/cli.js', '#!/usr/bin/env node\\nimport { runCli } from \\'./src/cli.js\\';\\nrunCli().catch((err) => { process.stderr.write(\\'[mcp-sieve] Fatal error: \\' + (err instanceof Error ? err.message : String(err)) + \\'\\\\n\\'); process.exit(1); });\\n'); for (const p of ['dist/cli.js', 'dist/src/cli.js', 'dist/src/index.js']) { try { fs.chmodSync(p, 0o755); } catch {} } })\"",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
-    "start": "node dist/src/index.js",
+    "start": "node dist/cli.js",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "test:e2e-real": "npm run build && node dist/tests/e2e-real.js",
-    "benchmark": "npm run build && node dist/benchmarks/run.js"
+    "benchmark": "npm run build && node dist/benchmarks/run.js",
+    "demo:attack": "npm run build && node dist/cli.js demo"
   },
   "keywords": [
     "mcp",
     "model-context-protocol",
     "proxy",
+    "security",
+    "lockfile",
+    "rug-pull",
+    "tool-poisoning",
     "bm25",
     "context-optimization",
     "cli",

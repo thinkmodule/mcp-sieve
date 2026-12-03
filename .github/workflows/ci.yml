@@ -8,11 +8,13 @@ on:
 
 jobs:
   build-and-test:
-    name: Node.js ${{ matrix.node-version }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} / Node.js ${{ matrix.node-version }}
+    runs-on: ${{ matrix.os }}
 
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
         node-version: [20, 22]
 
     steps:
@@ -31,7 +33,7 @@ jobs:
       - name: Build TypeScript
         run: npm run build
 
-      - name: Run unit and hermetic STDIO tests
+      - name: Run unit, security, and hermetic STDIO tests
         run: npm test
 
       - name: Run BM25 benchmark suite
