@@ -1,6 +1,6 @@
 {
-  "name": "mcp-sieve",
-  "version": "0.2.0",
+  "name": "@mehmetrusen/mcp-sieve",
+  "version": "0.2.1",
   "description": "Local STDIO MCP multiplexing proxy that cuts agent context bloat by 95%+ via BM25 indexing while enforcing cryptographic tool lockfiles, rug-pull interception, and tool-poisoning protection.",
   "type": "module",
   "bin": {
@@ -48,7 +48,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/thinkmodule/mcp-sieve.git"
+    "url": "git+https://github.com/thinkmodule/mcp-sieve.git"
   },
   "homepage": "https://github.com/thinkmodule/mcp-sieve#readme",
   "bugs": {
