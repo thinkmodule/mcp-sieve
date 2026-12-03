@@ -22,10 +22,10 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => { fs.writeFileSync('dist/cli.js', '#!/usr/bin/env node\\nimport { runCli } from \\'./src/cli.js\\';\\nrunCli().catch((err) => { process.stderr.write(\\'[mcp-sieve] Fatal error: \\' + (err instanceof Error ? err.message : String(err)) + \\'\\\\n\\'); process.exit(1); });\\n'); for (const p of ['dist/cli.js', 'dist/src/cli.js', 'dist/src/index.js']) { try { fs.chmodSync(p, 0o755); } catch {} } })\"",
+    "build": "tsc -p tsconfig.json && node scripts/postbuild.mjs",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "start": "node dist/cli.js",
-    "test": "npm run build && node --test dist/tests/*.test.js",
+    "test": "npm run build && node scripts/run-tests.mjs",
     "test:e2e-real": "npm run build && node dist/tests/e2e-real.js",
     "benchmark": "npm run build && node dist/benchmarks/run.js",
     "demo:attack": "npm run build && node dist/cli.js demo"
