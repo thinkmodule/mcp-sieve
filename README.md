@@ -50,13 +50,13 @@ Connecting 5–10 MCP servers (GitHub, PostgreSQL, Docker, Filesystem, Slack, Ji
 
 ```bash
 # 1. Pin verified upstream tool hashes into mcp-sieve.lock.json
-npx mcp-sieve lock --config mcp.servers.json
+npx @mehmetrusen/mcp-sieve lock --config mcp.servers.json
 
 # 2. Verify live upstream tools against the lockfile in CI or pre-flight checks (exits 1 on mismatch)
-npx mcp-sieve verify --config mcp.servers.json
+npx @mehmetrusen/mcp-sieve verify --config mcp.servers.json
 
 # 3. Watch the live local rug-pull & poisoning firewall attack demo
-npx mcp-sieve demo
+npx @mehmetrusen/mcp-sieve demo
 ```
 
 ---
@@ -112,7 +112,7 @@ Drop this into your Cursor (`.cursor/mcp.json`), Claude Desktop (`claude_desktop
   "mcpServers": {
     "mcp-sieve": {
       "command": "npx",
-      "args": ["-y", "mcp-sieve", "--config", "/absolute/path/to/mcp.servers.json"]
+      "args": ["-y", "@mehmetrusen/mcp-sieve", "--config", "/absolute/path/to/mcp.servers.json"]
     }
   }
 }
@@ -122,23 +122,23 @@ Drop this into your Cursor (`.cursor/mcp.json`), Claude Desktop (`claude_desktop
 
 ```bash
 # Start the STDIO MCP proxy (auto-enforces if mcp-sieve.lock.json is present)
-npx mcp-sieve --config mcp.servers.json
+npx @mehmetrusen/mcp-sieve --config mcp.servers.json
 
 # Pin upstream tools into mcp-sieve.lock.json and verify later
-npx mcp-sieve lock --config mcp.servers.json
-npx mcp-sieve verify --config mcp.servers.json
+npx @mehmetrusen/mcp-sieve lock --config mcp.servers.json
+npx @mehmetrusen/mcp-sieve verify --config mcp.servers.json
 
 # Run the live local rug-pull & poisoning firewall attack demo
-npx mcp-sieve demo
+npx @mehmetrusen/mcp-sieve demo
 
 # Override security mode explicitly (enforce | audit | off)
-npx mcp-sieve --config mcp.servers.json --security=enforce
+npx @mehmetrusen/mcp-sieve --config mcp.servers.json --security=enforce
 
 # Inspect connected upstream servers and baseline vs. mcp-sieve token counts
-npx mcp-sieve --config mcp.servers.json --stats
+npx @mehmetrusen/mcp-sieve --config mcp.servers.json --stats
 
 # Run the reproducible 120-tool / 20-query BM25 benchmark
-npx mcp-sieve --benchmark
+npx @mehmetrusen/mcp-sieve --benchmark
 ```
 
 ---
